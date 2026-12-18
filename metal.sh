@@ -27,7 +27,8 @@ run xcrun --sdk iphoneos metallib "$out/circle.air" -o "$out/circle.metallib"
 # The binary AIR bitstream is not text. Ask the same compiler for the target in textual IR.
 run "${cc[@]}" -S -emit-llvm "$here/circle.metal" -o "$out/circle.ll"
 triple=$(awk -F '"' '/^target triple = /{print $2}' "$out/circle.ll")
-[[ $triple == air64-apple-ios15.4 || $triple == air64-apple-ios15.4.0 ]] || fail "triple inesperado: $triple"
+# Xcode can version the AIR architecture, e.g. air64_v24. Keep the OS and minimum exact.
+[[ $triple =~ ^air64(_v[0-9]+)?-apple-ios15\.4(\.0)?$ ]] || fail "triple inesperado: $triple"
 [[ $(head -c 4 "$out/circle.metallib") == MTLB ]] || fail 'circle.metallib sin cabecera MTLB'
 xcrun --sdk iphoneos metal-nm "$out/circle.metallib" | tee "$out/symbols.txt"
 grep -wq disc_mask "$out/symbols.txt" || fail 'disc_mask ausente en circle.metallib'
