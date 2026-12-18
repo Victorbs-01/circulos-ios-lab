@@ -33,8 +33,9 @@ cp -R "$here/Circulos.xcodeproj" "$here/Circulos.m" "$here/Info.plist" "$here/Ci
     "$here/CirclePDF.h" "$out/src/"
 
 export IPHONEOS_DEPLOYMENT_TARGET=15.4
+sim_arch=$(uname -m)
 sim=x86_64-apple-ios
-if [[ $(uname -m) == arm64 ]]; then sim=aarch64-apple-ios-sim; fi
+if [[ $sim_arch == arm64 ]]; then sim=aarch64-apple-ios-sim; fi
 rustc -V
 rustc --edition 2021 --test "$here/circle.rs" -o "$out/geometry"
 "$out/geometry"
@@ -72,7 +73,7 @@ echo "Simulator: iPhone 17 · $runtime"
 udid=$(xcrun simctl create circulos-ip14 com.apple.CoreSimulator.SimDeviceType.iPhone-17 "$runtime")
 # Simulator-only "Sign to Run Locally" (ad hoc); no identity, team or profile.
 xcodebuild "${common[@]}" -destination "id=$udid" -parallel-testing-enabled NO -resultBundlePath "$out/Circulos.xcresult" \
-    "OTHER_LDFLAGS=\$(inherited) \"$out/$sim.a\"" CODE_SIGN_IDENTITY=- test > "$out/test.log" 2>&1 || {
+    ARCHS="$sim_arch" "OTHER_LDFLAGS=\$(inherited) \"$out/$sim.a\"" CODE_SIGN_IDENTITY=- test > "$out/test.log" 2>&1 || {
         awk 'tolower($0) ~ /error:/ {print}' "$out/test.log" | tail -10 >&2
         tail -25 "$out/test.log" >&2
         exit 1
