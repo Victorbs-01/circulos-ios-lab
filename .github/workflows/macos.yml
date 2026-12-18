@@ -1,0 +1,32 @@
+# Only for an approved, separate PUBLIC repository containing the synthetic pilot.
+name: Circulos
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  pilot:
+    if: github.event.repository.visibility == 'public' && github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Xcode 26.4.1 · ARM64 and iOS Simulator
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
+        run: |
+          # No artifact uploads, caches or signing secrets. Keep only the run log.
+          echo "Source: $GITHUB_SHA; runner: $ImageVersion"
+          bash xcode.sh "$RUNNER_TEMP/circulos"
+          cd "$RUNNER_TEMP/circulos"
+          {
+            echo '### Círculos · iOS Simulator'
+            echo '```'
+            cat device-archs.txt device-build.txt
+            shasum -a 256 Circulos-iphoneos-unsigned.app/Circulos
+            plutil -extract result raw summary.json
+            plutil -extract passedTests raw summary.json
+            shasum -a 256 shots/*.png
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"

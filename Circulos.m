@@ -1,0 +1,117 @@
+// VP67: Círculos, lab-only single-screen badge prototype for the XR (iOS 15.4) and isim.
+// UIKit + ARC, frames only, no scenes, files, permissions, network or SF Symbols.
+#import <UIKit/UIKit.h>
+#import <QuartzCore/CALayer.h>
+
+static UIColor *rgb(unsigned v) {
+    return [UIColor colorWithRed:(v >> 16) / 255.0 green:((v >> 8) & 255) / 255.0 blue:(v & 255) / 255.0 alpha:1];
+}
+
+enum { INK = 0x1C1830, MUTED = 0x8A84A0, PURPLE = 0x6D42DD, PURPLE_HALO = 0xE6DEFA, TEAL = 0x087D78, TEAL_HALO = 0xD2ECEA };
+
+@interface Circulos : UIResponder <UIApplicationDelegate>
+@property(strong, nonatomic) UIWindow *window;
+@end
+
+@implementation Circulos {
+    UIView *root, *halo, *fill;
+    UILabel *badge;
+    UIButton *color, *plus;
+    BOOL teal;
+    long count;
+}
+
+- (void)render {
+    fill.backgroundColor = rgb(teal ? TEAL : PURPLE);
+    halo.backgroundColor = rgb(teal ? TEAL_HALO : PURPLE_HALO);
+    badge.text = [NSString stringWithFormat:@"Río %ld", count];
+}
+
+- (void)act:(UIButton *)sender {
+    if (sender == color) teal = !teal;
+    else if (sender == plus) count++;
+    else { teal = NO; count = 7; }
+    [self render];
+}
+
+- (UILabel *)label:(NSString *)text frame:(CGRect)frame font:(UIFont *)font color:(unsigned)ink {
+    UILabel *label = [[UILabel alloc] initWithFrame:frame];
+    label.text = text;
+    label.font = font;
+    label.textColor = rgb(ink);
+    [root addSubview:label];
+    return label;
+}
+
+- (UIView *)box:(CGRect)frame radius:(CGFloat)radius {
+    UIView *view = [[UIView alloc] initWithFrame:frame];
+    view.layer.cornerRadius = radius;
+    [root addSubview:view];
+    return view;
+}
+
+- (UIButton *)button:(NSString *)title id:(NSString *)identifier frame:(CGRect)frame fill:(unsigned)bg ink:(unsigned)ink {
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+    button.frame = frame;
+    button.accessibilityIdentifier = identifier;
+    button.backgroundColor = rgb(bg);
+    button.layer.cornerRadius = 14;
+    button.titleLabel.font = [UIFont boldSystemFontOfSize:17];
+    [button setTitle:title forState:UIControlStateNormal];
+    [button setTitleColor:rgb(ink) forState:UIControlStateNormal];
+    [button setTitleColor:rgb(MUTED) forState:UIControlStateHighlighted];
+    [button addTarget:self action:@selector(act:) forControlEvents:UIControlEventTouchUpInside];
+    [root addSubview:button];
+    return button;
+}
+
+- (BOOL)application:(UIApplication *)app didFinishLaunchingWithOptions:(NSDictionary *)options {
+    CGRect screen = [UIScreen mainScreen].bounds;
+    CGFloat w = screen.size.width, h = screen.size.height;
+    // Portrait only; reserve room for the notch before the window becomes visible.
+    CGFloat top = h >= 812 ? 48 : 20, bottom = h >= 812 ? 34 : 0;
+    CGFloat avail = h - top - bottom - 32, cw = w - 40;
+    CGFloat fixed = 342; // header 104 + card chrome 72 + gap 24 + label 26 + buttons 116
+    CGFloat d = MIN(260, MIN(cw - 40, avail - fixed));
+    CGFloat y = top + 16 + MAX(0, (avail - fixed - d) / 2);
+
+    self.window = [[UIWindow alloc] initWithFrame:screen];
+    self.window.rootViewController = [UIViewController new];
+    root = self.window.rootViewController.view;
+    root.backgroundColor = rgb(0xF4F1FA);
+
+    [self label:@"PROTOTIPO DE LABORATORIO" frame:CGRectMake(20, y, cw, 16) font:[UIFont boldSystemFontOfSize:12] color:PURPLE];
+    [self label:@"Círculos" frame:CGRectMake(20, y + 22, cw, 40) font:[UIFont boldSystemFontOfSize:34] color:INK];
+    [self label:@"Una insignia, tres acciones." frame:CGRectMake(20, y + 64, cw, 20) font:[UIFont systemFontOfSize:15] color:MUTED];
+    y += 104;
+
+    [self box:CGRectMake(20, y, cw, d + 72) radius:28].backgroundColor = [UIColor whiteColor];
+    [self label:@"INSIGNIA" frame:CGRectMake(40, y + 20, cw - 40, 16) font:[UIFont boldSystemFontOfSize:12] color:MUTED];
+    halo = [self box:CGRectMake((w - d) / 2, y + 52, d, d) radius:d / 2];
+    CGRect inner = CGRectInset(halo.frame, 16, 16);
+    fill = [self box:inner radius:inner.size.width / 2];
+    badge = [self label:@"" frame:inner font:[UIFont boldSystemFontOfSize:inner.size.width * 0.26] color:0xFFFFFF];
+    badge.adjustsFontSizeToFitWidth = YES;
+    badge.minimumScaleFactor = 0.5;
+    badge.textAlignment = NSTextAlignmentCenter;
+    badge.accessibilityIdentifier = @"badge";
+    y += d + 96;
+
+    [self label:@"ACCIONES" frame:CGRectMake(20, y, cw, 16) font:[UIFont boldSystemFontOfSize:12] color:MUTED];
+    color = [self button:@"Cambiar color" id:@"color" frame:CGRectMake(20, y + 26, cw, 52) fill:INK ink:0xFFFFFF];
+    CGFloat half = (cw - 12) / 2;
+    plus = [self button:@"Sumar +1" id:@"plus" frame:CGRectMake(20, y + 90, half, 52) fill:PURPLE_HALO ink:INK];
+    [self button:@"Reiniciar" id:@"reset" frame:CGRectMake(32 + half, y + 90, half, 52) fill:0xE9E7EF ink:INK];
+
+    count = 7;
+    [self render];
+    [self.window makeKeyAndVisible];
+    return YES;
+}
+@end
+
+int main(int argc, char **argv) {
+    @autoreleasepool {
+        return UIApplicationMain(argc, argv, nil, @"Circulos");
+    }
+}

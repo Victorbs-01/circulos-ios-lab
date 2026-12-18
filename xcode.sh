@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# IP14-16, lab-only: Circulos.xcodeproj on an authorized Apple-silicon Mac with Xcode 26.4.1.
+# 1) xcodebuild iphoneos arm64 WITHOUT signing (not deployable); 2) build_device.sh cross-check;
+# 3) XCUITest on a throwaway iOS 26.4 simulator -> Circulos.xcresult + PNG per state. No network,
+# account, team or device. Everything lands in SALIDA_NUEVA; the simulator is always deleted.
+# Usage: xcode.sh SALIDA_NUEVA
+set -euo pipefail
+umask 077
+[[ $# == 1 && $1 ]] || { echo 'Uso: bash xcode.sh SALIDA_NUEVA' >&2; exit 2; }
+out=$1
+here=$(cd -- "$(dirname -- "$0")" && pwd)
+[[ ! -e $out ]] || { echo "FAIL: $out ya existe" >&2; exit 2; }
+[[ $(uname -s) == Darwin && $(uname -m) == arm64 ]] || { echo 'FAIL: requiere macOS arm64' >&2; exit 2; }
+command -v xcodebuild >/dev/null || { echo 'FAIL: xcodebuild no disponible' >&2; exit 2; }
+xv=$(xcodebuild -version)
+printf '%s\n' "$xv"
+[[ $xv == $'Xcode 26.4.1\nBuild version 17E202' ]] || { echo 'FAIL: se requiere Xcode 26.4.1 (17E202)' >&2; exit 2; }
+runtime=$(xcrun simctl list runtimes | awk '/^iOS 26\.4(\.[0-9]+)? .*com\.apple\.CoreSimulator/ && !/unavailable/ {print $NF}')
+[[ $runtime ]] || { echo 'FAIL: runtime de simulador iOS 26.4 no instalado' >&2; exit 2; }
+
+mkdir -- "$out"
+out=$(cd -- "$out" && pwd)
+mkdir "$out/src"
+udid=
+cleanup() {
+    local status=$?
+    if [[ -n $udid ]]; then xcrun simctl delete "$udid" || status=1; fi
+    rm -rf "$out/dd" "$out/src" || status=1
+    if (( status == 0 )); then echo "PASS: iphoneos arm64 sin firma + XCUITest iOS 26.4 ($runtime) -> $out"; fi
+    exit "$status"
+}
+trap cleanup EXIT
+cp -R "$here/Circulos.xcodeproj" "$here/Circulos.m" "$here/Info.plist" "$here/CirculosUITests.m" "$out/src/"
+# Standalone clang needs iPhoneOS in the source plist; let Xcode fill it per destination.
+plutil -remove CFBundleSupportedPlatforms "$out/src/Info.plist"
+common=(-project "$out/src/Circulos.xcodeproj" -scheme Circulos -configuration Release
+    -derivedDataPath "$out/dd" -disableAutomaticPackageResolution -skipPackageUpdates)
+
+xcodebuild "${common[@]}" -sdk iphoneos -destination 'generic/platform=iOS' \
+    ARCHS=arm64 OTHER_LDFLAGS=-Wl,-no_adhoc_codesign \
+    CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= build > "$out/device-build.log" 2>&1 ||
+    { tail -30 "$out/device-build.log" >&2; exit 1; }
+app=$out/dd/Build/Products/Release-iphoneos/Circulos.app
+lipo -archs "$app/Circulos" | tee "$out/device-archs.txt" | grep -qx arm64
+xcrun vtool -show-build "$app/Circulos" | tee "$out/device-build.txt"
+grep -Eq 'platform IOS$' "$out/device-build.txt"
+grep -Eq 'minos 15\.4$' "$out/device-build.txt"
+xcrun otool -l "$app/Circulos" > "$out/device-commands.txt"
+if grep -q 'LC_CODE_SIGNATURE' "$out/device-commands.txt"; then echo 'FAIL: app firmada inesperadamente' >&2; exit 1; fi
+cp -R "$app" "$out/Circulos-iphoneos-unsigned.app"
+echo "PASS: iphoneos arm64, minimum 15.4, unsigned"
+bash "$here/build_device.sh" "$out/clang" | tee "$out/clang.log"
+
+echo "Simulator: iPhone 17 · $runtime"
+udid=$(xcrun simctl create circulos-ip14 com.apple.CoreSimulator.SimDeviceType.iPhone-17 "$runtime")
+# Simulator-only "Sign to Run Locally" (ad hoc); no identity, team or profile.
+xcodebuild "${common[@]}" -destination "id=$udid" -parallel-testing-enabled NO -resultBundlePath "$out/Circulos.xcresult" \
+    CODE_SIGN_IDENTITY=- test > "$out/test.log" 2>&1 || {
+        awk 'tolower($0) ~ /error:/ {print}' "$out/test.log" | tail -10 >&2
+        tail -25 "$out/test.log" >&2
+        exit 1
+    }
+xcrun xcresulttool get test-results summary --path "$out/Circulos.xcresult" > "$out/summary.json"
+result=$(plutil -extract result raw "$out/summary.json")
+passed=$(plutil -extract passedTests raw "$out/summary.json")
+echo "XCUITest: $result ($passed passed)"
+[[ $result == Passed && $passed == 1 ]]
+xcrun xcresulttool export attachments --path "$out/Circulos.xcresult" --output-path "$out/shots"
+shopt -s nullglob
+shots=("$out/shots"/*.png)
+(( ${#shots[@]} >= 5 )) || { echo 'FAIL: faltan capturas' >&2; exit 1; }
