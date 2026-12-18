@@ -29,6 +29,12 @@ cleanup() {
     exit "$status"
 }
 trap cleanup EXIT
+# Start the cold simulator while compiling, so boot time overlaps the device build.
+runtime=$(xcrun simctl list runtimes | awk '/^iOS 26\.4(\.[0-9]+)? .*com\.apple\.CoreSimulator/ && !/unavailable/ {print $NF}')
+[[ $runtime ]] || { echo 'FAIL: runtime de simulador iOS 26.4 no instalado' >&2; exit 2; }
+echo "Simulator: iPhone 17 · $runtime"
+udid=$(xcrun simctl create circulos-ip14 com.apple.CoreSimulator.SimDeviceType.iPhone-17 "$runtime")
+xcrun simctl boot "$udid"
 cp -R "$here/Circulos.xcodeproj" "$here/Circulos.m" "$here/Info.plist" "$here/CirculosUITests.m" \
     "$here/CirclePDF.h" "$out/src/"
 
@@ -67,14 +73,11 @@ cp -R "$app" "$out/Circulos-iphoneos-unsigned.app"
 echo "PASS: iphoneos arm64, minimum 15.4, unsigned"
 bash "$here/build_device.sh" "$out/clang" | tee "$out/clang.log"
 
-runtime=$(xcrun simctl list runtimes | awk '/^iOS 26\.4(\.[0-9]+)? .*com\.apple\.CoreSimulator/ && !/unavailable/ {print $NF}')
-[[ $runtime ]] || { echo 'FAIL: runtime de simulador iOS 26.4 no instalado' >&2; exit 2; }
-echo "Simulator: iPhone 17 · $runtime"
-udid=$(xcrun simctl create circulos-ip14 com.apple.CoreSimulator.SimDeviceType.iPhone-17 "$runtime")
 # Simulator-only "Sign to Run Locally" (ad hoc); no identity, team or profile.
+echo "XCUITest: starting ($sim_arch)"
 xcodebuild "${common[@]}" -destination "id=$udid" -parallel-testing-enabled NO -resultBundlePath "$out/Circulos.xcresult" \
-    ARCHS="$sim_arch" "OTHER_LDFLAGS=\$(inherited) \"$out/$sim.a\"" CODE_SIGN_IDENTITY=- test > "$out/test.log" 2>&1 || {
-        awk 'tolower($0) ~ /error:/ {print}' "$out/test.log" | tail -10 >&2
+    ARCHS="$sim_arch" "OTHER_LDFLAGS=\$(inherited) \"$out/$sim.a\"" CODE_SIGN_IDENTITY=- test 2>&1 |
+    tee "$out/test.log" | awk '/Test Case|Testing started|error:|TEST (SUCCEEDED|FAILED)|^ +t = / {print; fflush()}' || {
         tail -25 "$out/test.log" >&2
         exit 1
     }
