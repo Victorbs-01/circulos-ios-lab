@@ -84,14 +84,9 @@ done
 xcrun simctl addmedia "$udid" "$out/LabA.png" "$out/LabB.png"
 shasum -a 256 "$out/LabA.png" "$out/LabB.png"
 # Simulator-only "Sign to Run Locally" (ad hoc); no identity, team or profile.
-testing=("${common[@]}" -destination "id=$udid" -parallel-testing-enabled NO ARCHS="$sim_arch"
-    "OTHER_LDFLAGS=\$(inherited) \"$out/$sim.a\"" CODE_SIGN_IDENTITY=-)
-xcodebuild "${testing[@]}" build-for-testing > "$out/sim-build.log" 2>&1 ||
-    { tail -35 "$out/sim-build.log" >&2; exit 1; }
-xcrun simctl install "$udid" "$out/dd/Build/Products/Release-iphonesimulator/Circulos.app"
-xcrun simctl privacy "$udid" grant photos lab.mql.circulos
 echo "XCUITest: starting ($sim_arch)"
-xcodebuild "${testing[@]}" -resultBundlePath "$out/Circulos.xcresult" test-without-building 2>&1 |
+xcodebuild "${common[@]}" -destination "id=$udid" -parallel-testing-enabled NO -resultBundlePath "$out/Circulos.xcresult" \
+    ARCHS="$sim_arch" "OTHER_LDFLAGS=\$(inherited) \"$out/$sim.a\"" CODE_SIGN_IDENTITY=- test 2>&1 |
     tee "$out/test.log" | awk '/Test Case|Testing started|error:|TEST (SUCCEEDED|FAILED)|^ +t = / {print; fflush()}' || {
         tail -25 "$out/test.log" >&2
         exit 1

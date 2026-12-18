@@ -1,6 +1,5 @@
 // IP40-IP41: synthetic lab photos read from the real Photos library (simulator only) and cropped with
-// CGImage. LabA.png 1200x800 and LabB.png 800x1200 are imported with `simctl addmedia` into a clean,
-// preauthorized simulator.
+// CGImage. LabA.png and LabB.png are imported with `simctl addmedia` into a fresh simulator.
 #import <TargetConditionals.h>
 #if TARGET_OS_SIMULATOR
 #import <UIKit/UIKit.h>
@@ -55,10 +54,14 @@ static UIImage *labPhotoOriginal(NSString *name, NSUInteger w, NSUInteger h, NSS
 // Loads LabA.png (1200x800) and LabB.png (800x1200) originals; `done` runs on the main thread with a nil
 // error on success.
 static void loadLabPhotos(void (^done)(UIImage *a, UIImage *b, NSString *error)) {
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    if (![NSBundle.mainBundle objectForInfoDictionaryKey:@"LabA"] ||
+        ![NSBundle.mainBundle objectForInfoDictionaryKey:@"LabB"]) {
+        done(nil, nil, @"Fotos: faltan las huellas del simulador");
+        return;
+    }
+    [PHPhotoLibrary requestAuthorizationForAccessLevel:PHAccessLevelReadWrite handler:^(PHAuthorizationStatus s) {
       UIImage *a = nil, *b = nil;
       NSString *error = nil;
-      PHAuthorizationStatus s = [PHPhotoLibrary authorizationStatusForAccessLevel:PHAccessLevelReadWrite];
       if (s != PHAuthorizationStatusAuthorized)
           error = [NSString stringWithFormat:@"Fotos: sin autorización (%ld)", (long)s];
       else {
@@ -71,7 +74,7 @@ static void loadLabPhotos(void (^done)(UIImage *a, UIImage *b, NSString *error))
       dispatch_async(dispatch_get_main_queue(), ^{
         done(a, b, error);
       });
-    });
+    }];
 }
 
 // Centred square crop of side min(w,h)/zoom, centre moved `pan` original pixels to the right; no rescaling.

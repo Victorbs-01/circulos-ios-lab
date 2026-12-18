@@ -55,8 +55,13 @@
     [self addAttachment:report];
     [self shot:@"pdf"];
 
+#if TARGET_OS_SIMULATOR
     XCUIElement *photos = app.buttons[@"photos"], *crop = app.images[@"crop"];
     [photos tap];
+    XCUIApplication *system = [[XCUIApplication alloc] initWithBundleIdentifier:@"com.apple.springboard"];
+    XCUIElement *allow = system.buttons[@"Allow Full Access"];
+    XCTAssertTrue([allow waitForExistenceWithTimeout:20], @"Photos permission: %@", system.alerts.debugDescription);
+    [allow tap];
     XCTAssertTrue([crop waitForExistenceWithTimeout:15], @"%@", photos.value);
     const unsigned red = 0xDC2828, green = 0x14B450, blue = 0x2846DC;
     const unsigned expected[][3] = {{red, green, blue}, {green, green, green}, {green, blue, blue}};
@@ -80,6 +85,7 @@
     [self shot:@"sheet"];
     [app.buttons[@"back"] tap];
     XCTAssertEqualObjects(badge.label, @"Río 7");
+#endif
 #endif
 }
 @end
