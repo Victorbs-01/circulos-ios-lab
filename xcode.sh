@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# IP14-16, lab-only: Circulos.xcodeproj on an authorized Apple-silicon Mac with Xcode 26.4.1.
+# Lab-only: Circulos.xcodeproj on an authorized Mac with Xcode 26.4.1.
 # 1) xcodebuild iphoneos arm64 WITHOUT signing (not deployable); 2) build_device.sh cross-check;
 # 3) XCUITest on a throwaway iOS 26.4 simulator -> Circulos.xcresult + PNG per state. No network,
 # account, team or device. Everything lands in SALIDA_NUEVA; the simulator is always deleted.
@@ -10,13 +10,12 @@ umask 077
 out=$1
 here=$(cd -- "$(dirname -- "$0")" && pwd)
 [[ ! -e $out ]] || { echo "FAIL: $out ya existe" >&2; exit 2; }
-[[ $(uname -s) == Darwin && $(uname -m) == arm64 ]] || { echo 'FAIL: requiere macOS arm64' >&2; exit 2; }
+[[ $(uname -s) == Darwin ]] || { echo 'FAIL: requiere macOS' >&2; exit 2; }
+echo "Host: $(uname -m), macOS $(sw_vers -productVersion)"
 command -v xcodebuild >/dev/null || { echo 'FAIL: xcodebuild no disponible' >&2; exit 2; }
 xv=$(xcodebuild -version)
 printf '%s\n' "$xv"
 [[ $xv == $'Xcode 26.4.1\nBuild version 17E202' ]] || { echo 'FAIL: se requiere Xcode 26.4.1 (17E202)' >&2; exit 2; }
-runtime=$(xcrun simctl list runtimes | awk '/^iOS 26\.4(\.[0-9]+)? .*com\.apple\.CoreSimulator/ && !/unavailable/ {print $NF}')
-[[ $runtime ]] || { echo 'FAIL: runtime de simulador iOS 26.4 no instalado' >&2; exit 2; }
 
 mkdir -- "$out"
 out=$(cd -- "$out" && pwd)
@@ -51,6 +50,8 @@ cp -R "$app" "$out/Circulos-iphoneos-unsigned.app"
 echo "PASS: iphoneos arm64, minimum 15.4, unsigned"
 bash "$here/build_device.sh" "$out/clang" | tee "$out/clang.log"
 
+runtime=$(xcrun simctl list runtimes | awk '/^iOS 26\.4(\.[0-9]+)? .*com\.apple\.CoreSimulator/ && !/unavailable/ {print $NF}')
+[[ $runtime ]] || { echo 'FAIL: runtime de simulador iOS 26.4 no instalado' >&2; exit 2; }
 echo "Simulator: iPhone 17 · $runtime"
 udid=$(xcrun simctl create circulos-ip14 com.apple.CoreSimulator.SimDeviceType.iPhone-17 "$runtime")
 # Simulator-only "Sign to Run Locally" (ad hoc); no identity, team or profile.
