@@ -24,11 +24,12 @@ printf '%s\nDEVELOPER_DIR=%s\niphoneos SDK %s\n%s\n' "$xv" "${DEVELOPER_DIR:-$(x
 cc=(xcrun --sdk iphoneos metal -std=ios-metal2.4 -mios-version-min=15.4)
 run "${cc[@]}" -c "$here/circle.metal" -o "$out/circle.air"
 run xcrun --sdk iphoneos metallib "$out/circle.air" -o "$out/circle.metallib"
-export LC_ALL=C
-triple=$(grep -aoE 'air64-apple-ios[0-9]+\.[0-9]+(\.[0-9]+)?' "$out/circle.air" | sort -u) ||
-    fail 'no se encontró el destino AIR'
+# The binary AIR bitstream is not text. Ask the same compiler for the target in textual IR.
+run "${cc[@]}" -S -emit-llvm "$here/circle.metal" -o "$out/circle.ll"
+triple=$(awk -F '"' '/^target triple = /{print $2}' "$out/circle.ll")
 [[ $triple == air64-apple-ios15.4 || $triple == air64-apple-ios15.4.0 ]] || fail "triple inesperado: $triple"
 [[ $(head -c 4 "$out/circle.metallib") == MTLB ]] || fail 'circle.metallib sin cabecera MTLB'
-grep -aq disc_mask "$out/circle.metallib" || fail 'disc_mask ausente en circle.metallib'
+xcrun --sdk iphoneos metal-nm "$out/circle.metallib" | tee "$out/symbols.txt"
+grep -wq disc_mask "$out/symbols.txt" || fail 'disc_mask ausente en circle.metallib'
 { echo "$triple"; echo "magic MTLB, kernel disc_mask"; shasum -a 256 "$here/circle.metal" "$out/circle.air" "$out/circle.metallib"; } >>"$log"
 cat -- "$log"

@@ -7,13 +7,18 @@ on:
         description: Reviewed public commit SHA
         required: true
         type: string
+      component:
+        description: Checks to run
+        type: choice
+        options: [both, metal, pilot]
+        default: both
 permissions:
   contents: read
 env:
   DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
 jobs:
   metal:
-    if: github.event.repository.visibility == 'public' && github.ref == 'refs/heads/main' && inputs.revision == github.sha
+    if: github.event.repository.visibility == 'public' && github.ref == 'refs/heads/main' && inputs.revision == github.sha && inputs.component != 'pilot'
     runs-on: macos-26-intel
     timeout-minutes: 10
     steps:
@@ -27,7 +32,7 @@ jobs:
           fi
           bash metal.sh "$RUNNER_TEMP/metal"
   pilot:
-    if: github.event.repository.visibility == 'public' && github.ref == 'refs/heads/main' && inputs.revision == github.sha
+    if: github.event.repository.visibility == 'public' && github.ref == 'refs/heads/main' && inputs.revision == github.sha && inputs.component != 'metal'
     runs-on: macos-26-intel
     timeout-minutes: 15
     steps:
