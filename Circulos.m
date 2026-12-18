@@ -4,6 +4,10 @@
 #import <QuartzCore/CALayer.h>
 #ifdef CIRCLE_PDF
 #import "CirclePDF.h"
+#if TARGET_OS_SIMULATOR
+#import "PhotoLab.h"
+#import "SheetPDF.h"
+#endif
 #endif
 
 static UIColor *rgb(unsigned v) {
@@ -22,6 +26,11 @@ enum { INK = 0x1C1830, MUTED = 0x8A84A0, PURPLE = 0x6D42DD, PURPLE_HALO = 0xE6DE
     UIButton *color, *plus;
     BOOL teal;
     long count;
+#if defined(CIRCLE_PDF) && TARGET_OS_SIMULATOR
+    UIImage *original, *second;
+    UIImageView *preview;
+    UIButton *zoom, *pan, *sheet;
+#endif
 }
 
 - (void)render {
@@ -30,8 +39,81 @@ enum { INK = 0x1C1830, MUTED = 0x8A84A0, PURPLE = 0x6D42DD, PURPLE_HALO = 0xE6DE
     badge.text = [NSString stringWithFormat:@"Río %ld", count];
 }
 
+#if defined(CIRCLE_PDF) && TARGET_OS_SIMULATOR
+- (void)showPhotos:(UIImage *)a second:(UIImage *)b {
+    original = a;
+    second = labCrop(b, 1, 0);
+    UIView *home = root;
+    root = [[UIView alloc] initWithFrame:home.bounds];
+    root.backgroundColor = home.backgroundColor;
+    root.accessibilityViewIsModal = YES;
+    [home addSubview:root];
+
+    CGFloat w = root.bounds.size.width, h = root.bounds.size.height;
+    CGFloat d = MIN(300, MIN(w - 64, h - 386)), y = (h - d - 292) / 2;
+    [self button:@"Volver" id:@"back" frame:CGRectMake(24, y, 100, 44) fill:PURPLE_HALO ink:INK];
+    [self label:@"Fotos" frame:CGRectMake(24, y + 60, w - 48, 40) font:[UIFont boldSystemFontOfSize:32] color:INK];
+    [self label:@"2 originales · 9 piezas de 56 mm" frame:CGRectMake(24, y + 104, w - 48, 22)
+          font:[UIFont systemFontOfSize:16] color:INK];
+    y += 146;
+    preview = [[UIImageView alloc] initWithFrame:CGRectMake((w - d) / 2, y, d, d)];
+    preview.layer.cornerRadius = d / 2;
+    preview.clipsToBounds = YES;
+    preview.isAccessibilityElement = YES;
+    preview.accessibilityIdentifier = @"crop";
+    preview.accessibilityLabel = @"Recorte centrado";
+    preview.image = labCrop(a, 1, 0);
+    [root addSubview:preview];
+    y += d + 24;
+    CGFloat half = (w - 60) / 2;
+    zoom = [self button:@"Zoom 2×" id:@"zoom" frame:CGRectMake(24, y, half, 50) fill:TEAL_HALO ink:INK];
+    pan = [self button:@"Mover +200 px" id:@"pan" frame:CGRectMake(36 + half, y, half, 50) fill:PURPLE_HALO ink:INK];
+    sheet = [self button:@"Exportar PDF" id:@"sheet" frame:CGRectMake(24, y + 62, w - 48, 54) fill:INK ink:0xFFFFFF];
+    pan.enabled = sheet.enabled = NO;
+    pan.alpha = sheet.alpha = 0.45;
+}
+#endif
+
 - (void)act:(UIButton *)sender {
 #ifdef CIRCLE_PDF
+#if TARGET_OS_SIMULATOR
+    if ([sender.accessibilityIdentifier isEqualToString:@"photos"]) {
+        sender.enabled = NO;
+        loadLabPhotos(^(UIImage *a, UIImage *b, NSString *error) {
+            sender.enabled = YES;
+            sender.accessibilityValue = error;
+            if (error) [sender setTitle:@"Error" forState:UIControlStateNormal];
+            else [self showPhotos:a second:b];
+        });
+        return;
+    }
+    if ([sender.accessibilityIdentifier isEqualToString:@"back"]) {
+        UIView *panel = root;
+        root = panel.superview;
+        [panel removeFromSuperview];
+        original = second = nil;
+        preview = nil;
+        zoom = pan = sheet = nil;
+        return;
+    }
+    if (sender == zoom || sender == pan) {
+        preview.image = labCrop(original, 2, sender == pan ? 200 : 0);
+        preview.accessibilityLabel = sender == pan ? @"Desplazado 200 px" : @"Zoom 2×";
+        sender.enabled = NO;
+        sender.alpha = 0.45;
+        UIButton *next = sender == zoom ? pan : sheet;
+        next.enabled = YES;
+        next.alpha = 1;
+        return;
+    }
+    if (sender == sheet) {
+        NSString *result = sheetPDF(preview.image, second);
+        sender.accessibilityValue = result;
+        [sender setTitle:[result hasPrefix:@"SHEET PASS "] ? @"PDF 6 + 3 OK" : @"Error de PDF"
+                forState:UIControlStateNormal];
+        return;
+    }
+#endif
     if ([sender.accessibilityIdentifier isEqualToString:@"pdf"]) {
         NSString *result = circlePDF(fill.backgroundColor);
         sender.accessibilityValue = result;
@@ -94,6 +176,9 @@ enum { INK = 0x1C1830, MUTED = 0x8A84A0, PURPLE = 0x6D42DD, PURPLE_HALO = 0xE6DE
 
     [self label:@"PROTOTIPO DE LABORATORIO" frame:CGRectMake(20, y, cw, 16) font:[UIFont boldSystemFontOfSize:12] color:PURPLE];
     [self label:@"Círculos" frame:CGRectMake(20, y + 22, cw, 40) font:[UIFont boldSystemFontOfSize:34] color:INK];
+#if defined(CIRCLE_PDF) && TARGET_OS_SIMULATOR
+    [self button:@"Fotos" id:@"photos" frame:CGRectMake(w - 122, y + 18, 102, 44) fill:TEAL_HALO ink:INK];
+#endif
     [self label:@"Una insignia, tres acciones." frame:CGRectMake(20, y + 64, cw, 20) font:[UIFont systemFontOfSize:15] color:MUTED];
     y += 104;
 

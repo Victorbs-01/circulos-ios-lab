@@ -30,7 +30,7 @@ cleanup() {
 }
 trap cleanup EXIT
 cp -R "$here/Circulos.xcodeproj" "$here/Circulos.m" "$here/Info.plist" "$here/CirculosUITests.m" \
-    "$here/CirclePDF.h" "$out/src/"
+    "$here/CirclePDF.h" "$here/PhotoLab.h" "$here/SheetPDF.h" "$out/src/"
 
 export IPHONEOS_DEPLOYMENT_TARGET=15.4
 sim_arch=$(uname -m)
@@ -73,10 +73,25 @@ echo "Simulator: iPhone 17 · $runtime"
 udid=$(xcrun simctl create circulos-ip14 com.apple.CoreSimulator.SimDeviceType.iPhone-17 "$runtime")
 # Wait for system services before starting UI automation on a fresh device.
 xcrun simctl bootstatus "$udid" -b > "$out/boot.log"
+# Only the simulator gets the photo fixtures and permission. The app receives digests, not files.
+python3 "$here/photos.py" "$out"
+plist=$out/src/Info.plist
+plutil -insert NSPhotoLibraryUsageDescription -string 'Leer las dos fotos de prueba del simulador.' "$plist"
+for name in LabA LabB; do
+    hash=$(openssl dgst -sha256 -binary "$out/$name.png" | base64)
+    plutil -insert "$name" -string "$hash" "$plist"
+done
+xcrun simctl addmedia "$udid" "$out/LabA.png" "$out/LabB.png"
+shasum -a 256 "$out/LabA.png" "$out/LabB.png"
 # Simulator-only "Sign to Run Locally" (ad hoc); no identity, team or profile.
+testing=("${common[@]}" -destination "id=$udid" -parallel-testing-enabled NO ARCHS="$sim_arch"
+    "OTHER_LDFLAGS=\$(inherited) \"$out/$sim.a\"" CODE_SIGN_IDENTITY=-)
+xcodebuild "${testing[@]}" build-for-testing > "$out/sim-build.log" 2>&1 ||
+    { tail -35 "$out/sim-build.log" >&2; exit 1; }
+xcrun simctl install "$udid" "$out/dd/Build/Products/Release-iphonesimulator/Circulos.app"
+xcrun simctl privacy "$udid" grant photos lab.mql.circulos
 echo "XCUITest: starting ($sim_arch)"
-xcodebuild "${common[@]}" -destination "id=$udid" -parallel-testing-enabled NO -resultBundlePath "$out/Circulos.xcresult" \
-    ARCHS="$sim_arch" "OTHER_LDFLAGS=\$(inherited) \"$out/$sim.a\"" CODE_SIGN_IDENTITY=- test 2>&1 |
+xcodebuild "${testing[@]}" -resultBundlePath "$out/Circulos.xcresult" test-without-building 2>&1 |
     tee "$out/test.log" | awk '/Test Case|Testing started|error:|TEST (SUCCEEDED|FAILED)|^ +t = / {print; fflush()}' || {
         tail -25 "$out/test.log" >&2
         exit 1
@@ -89,6 +104,8 @@ echo "XCUITest: $result ($passed passed)"
 xcrun xcresulttool export attachments --path "$out/Circulos.xcresult" --output-path "$out/shots"
 shopt -s nullglob
 shots=("$out/shots"/*.png)
-(( ${#shots[@]} >= 6 )) || { echo 'FAIL: faltan capturas' >&2; exit 1; }
+(( ${#shots[@]} >= 10 )) || { echo 'FAIL: faltan capturas' >&2; exit 1; }
 LC_ALL=C grep -ahEo 'PDF PASS A4=[0-9.]+x[0-9.]+ mm H=[0-9.]+ mm V=[0-9.]+ mm' "$out/shots/"* |
     tee "$out/pdf.txt"
+LC_ALL=C grep -ahEo 'SHEET PASS pages=2 count=9 min=[0-9.]+mm max=[0-9.]+mm seq=ABABABABA' "$out/shots/"* |
+    tee "$out/sheet.txt"

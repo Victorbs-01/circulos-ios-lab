@@ -8,9 +8,8 @@
 @implementation CirculosUITests
 
 // Sample the rendered fill above the text, not an accessibility hint about its color.
-- (void)checkBadge:(XCUIElement *)badge teal:(BOOL)teal {
-    UIImage *image = badge.screenshot.image;
-    size_t x = CGImageGetWidth(image.CGImage) / 2, y = CGImageGetHeight(image.CGImage) / 5;
+- (void)checkImage:(UIImage *)image x:(CGFloat)u y:(CGFloat)v rgb:(unsigned)color {
+    size_t x = CGImageGetWidth(image.CGImage) * u, y = CGImageGetHeight(image.CGImage) * v;
     CGImageRef sample = CGImageCreateWithImageInRect(image.CGImage, CGRectMake(x, y, 1, 1));
     unsigned char rgba[4] = {};
     CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
@@ -19,9 +18,8 @@
     CGImageRelease(sample);
     CGContextRelease(ctx);
     CGColorSpaceRelease(space);
-    XCTAssertEqualWithAccuracy((int)rgba[0], teal ? 8 : 109, 10);
-    XCTAssertEqualWithAccuracy((int)rgba[1], teal ? 125 : 66, 10);
-    XCTAssertEqualWithAccuracy((int)rgba[2], teal ? 120 : 221, 10);
+    for (int i = 0; i < 3; i++)
+        XCTAssertEqualWithAccuracy((int)rgba[i], (int)((color >> (16 - 8 * i)) & 255), 10);
 }
 
 - (void)shot:(NSString *)name {
@@ -42,7 +40,8 @@
     for (NSArray *step in steps) {
         if ([step[1] length]) [app.buttons[step[1]] tap];
         XCTAssertEqualObjects(badge.label, step[2], @"%@", step[0]);
-        [self checkBadge:badge teal:![step[0] isEqual:@"start"] && ![step[0] isEqual:@"reset"]];
+        BOOL teal = ![step[0] isEqual:@"start"] && ![step[0] isEqual:@"reset"];
+        [self checkImage:badge.screenshot.image x:0.5 y:0.2 rgb:teal ? 0x087D78 : 0x6D42DD];
         [self shot:step[0]];
     }
 #ifdef CIRCLE_PDF
@@ -55,6 +54,32 @@
     report.lifetime = XCTAttachmentLifetimeKeepAlways;
     [self addAttachment:report];
     [self shot:@"pdf"];
+
+    XCUIElement *photos = app.buttons[@"photos"], *crop = app.images[@"crop"];
+    [photos tap];
+    XCTAssertTrue([crop waitForExistenceWithTimeout:15], @"%@", photos.value);
+    const unsigned red = 0xDC2828, green = 0x14B450, blue = 0x2846DC;
+    const unsigned expected[][3] = {{red, green, blue}, {green, green, green}, {green, blue, blue}};
+    for (int i = 0; i < 3; i++) {
+        if (i == 1) [app.buttons[@"zoom"] tap];
+        if (i == 2) [app.buttons[@"pan"] tap];
+        UIImage *image = crop.screenshot.image;
+        for (int j = 0; j < 3; j++)
+            [self checkImage:image x:0.25 * (j + 1) y:0.5 rgb:expected[i][j]];
+        [self shot:@[@"crop", @"zoom", @"pan"][i]];
+    }
+    XCUIElement *sheet = app.buttons[@"sheet"];
+    [sheet tap];
+    NSString *summary = sheet.value;
+    XCTAssertEqualObjects(sheet.label, @"PDF 6 + 3 OK", @"%@", summary);
+    XCTAssertTrue([summary hasPrefix:@"SHEET PASS pages=2 count=9 "], @"%@", summary);
+    XCTAssertTrue([summary hasSuffix:@"seq=ABABABABA"], @"%@", summary);
+    XCTAttachment *sheetReport = [XCTAttachment attachmentWithString:summary];
+    sheetReport.lifetime = XCTAttachmentLifetimeKeepAlways;
+    [self addAttachment:sheetReport];
+    [self shot:@"sheet"];
+    [app.buttons[@"back"] tap];
+    XCTAssertEqualObjects(badge.label, @"Río 7");
 #endif
 }
 @end

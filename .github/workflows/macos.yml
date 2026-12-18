@@ -50,7 +50,7 @@ jobs:
           {
             echo '### Círculos · iOS Simulator'
             echo '```'
-            cat device-archs.txt device-build.txt pdf.txt
+            cat device-archs.txt device-build.txt pdf.txt sheet.txt
             shasum -a 256 Circulos-iphoneos-unsigned.app/Circulos
             plutil -extract result raw summary.json
             plutil -extract passedTests raw summary.json
