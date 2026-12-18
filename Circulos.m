@@ -1,7 +1,10 @@
 // VP67: Círculos, lab-only single-screen badge prototype for the XR (iOS 15.4) and isim.
-// UIKit + ARC, frames only, no scenes, files, permissions, network or SF Symbols.
+// UIKit + ARC. Only the Xcode probe enables the Rust-backed PDF measurement.
 #import <UIKit/UIKit.h>
 #import <QuartzCore/CALayer.h>
+#ifdef CIRCLE_PDF
+#import "CirclePDF.h"
+#endif
 
 static UIColor *rgb(unsigned v) {
     return [UIColor colorWithRed:(v >> 16) / 255.0 green:((v >> 8) & 255) / 255.0 blue:(v & 255) / 255.0 alpha:1];
@@ -28,6 +31,15 @@ enum { INK = 0x1C1830, MUTED = 0x8A84A0, PURPLE = 0x6D42DD, PURPLE_HALO = 0xE6DE
 }
 
 - (void)act:(UIButton *)sender {
+#ifdef CIRCLE_PDF
+    if ([sender.accessibilityIdentifier isEqualToString:@"pdf"]) {
+        NSString *result = circlePDF(fill.backgroundColor);
+        sender.accessibilityValue = result;
+        [sender setTitle:[result hasPrefix:@"PDF PASS "] ? @"PDF 56 mm OK" : @"PDF error"
+                forState:UIControlStateNormal];
+        return;
+    }
+#endif
     if (sender == color) teal = !teal;
     else if (sender == plus) count++;
     else { teal = NO; count = 7; }
@@ -87,6 +99,9 @@ enum { INK = 0x1C1830, MUTED = 0x8A84A0, PURPLE = 0x6D42DD, PURPLE_HALO = 0xE6DE
 
     [self box:CGRectMake(20, y, cw, d + 72) radius:28].backgroundColor = [UIColor whiteColor];
     [self label:@"INSIGNIA" frame:CGRectMake(40, y + 20, cw - 40, 16) font:[UIFont boldSystemFontOfSize:12] color:MUTED];
+#ifdef CIRCLE_PDF
+    [self button:@"PDF 56 mm" id:@"pdf" frame:CGRectMake(w - 180, y + 6, 144, 44) fill:PURPLE_HALO ink:INK];
+#endif
     halo = [self box:CGRectMake((w - d) / 2, y + 52, d, d) radius:d / 2];
     CGRect inner = CGRectInset(halo.frame, 16, 16);
     fill = [self box:inner radius:inner.size.width / 2];

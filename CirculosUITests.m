@@ -45,5 +45,16 @@
         [self checkBadge:badge teal:![step[0] isEqual:@"start"] && ![step[0] isEqual:@"reset"]];
         [self shot:step[0]];
     }
+#ifdef CIRCLE_PDF
+    XCUIElement *pdf = app.buttons[@"pdf"];
+    [pdf tap];
+    NSString *result = pdf.value;
+    XCTAssertEqualObjects(pdf.label, @"PDF 56 mm OK", @"%@", result);
+    XCTAssertTrue([result hasPrefix:@"PDF PASS "], @"%@", result);
+    XCTAttachment *report = [XCTAttachment attachmentWithString:result];
+    report.lifetime = XCTAttachmentLifetimeKeepAlways;
+    [self addAttachment:report];
+    [self shot:@"pdf"];
+#endif
 }
 @end

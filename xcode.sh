@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Lab-only: Circulos.xcodeproj on an authorized Mac with Xcode 26.4.1.
-# 1) xcodebuild iphoneos arm64 WITHOUT signing (not deployable); 2) build_device.sh cross-check;
+# 1) Rust + UIKit for iphoneos arm64 WITHOUT signing; 2) standalone UIKit control without Rust;
 # 3) XCUITest on a throwaway iOS 26.4 simulator -> Circulos.xcresult + PNG per state. No network,
 # account, team or device. Everything lands in SALIDA_NUEVA; the simulator is always deleted.
 # Usage: xcode.sh SALIDA_NUEVA
@@ -29,14 +29,30 @@ cleanup() {
     exit "$status"
 }
 trap cleanup EXIT
-cp -R "$here/Circulos.xcodeproj" "$here/Circulos.m" "$here/Info.plist" "$here/CirculosUITests.m" "$out/src/"
+cp -R "$here/Circulos.xcodeproj" "$here/Circulos.m" "$here/Info.plist" "$here/CirculosUITests.m" \
+    "$here/CirclePDF.h" "$out/src/"
+
+export IPHONEOS_DEPLOYMENT_TARGET=15.4
+sim=x86_64-apple-ios
+if [[ $(uname -m) == arm64 ]]; then sim=aarch64-apple-ios-sim; fi
+rustc -V
+rustc --edition 2021 --test "$here/circle.rs" -o "$out/geometry"
+"$out/geometry"
+for target in aarch64-apple-ios "$sim"; do
+    lib="$out/$target.a"
+    rustc --edition 2021 --crate-type staticlib -C panic=abort -O --target "$target" \
+        "$here/circle.rs" -o "$lib"
+    echo "Rust: $target ($(lipo -archs "$lib"))"
+    shasum -a 256 "$lib"
+done
 # Standalone clang needs iPhoneOS in the source plist; let Xcode fill it per destination.
 plutil -remove CFBundleSupportedPlatforms "$out/src/Info.plist"
 common=(-project "$out/src/Circulos.xcodeproj" -scheme Circulos -configuration Release
-    -derivedDataPath "$out/dd" -disableAutomaticPackageResolution -skipPackageUpdates)
+    -derivedDataPath "$out/dd" -disableAutomaticPackageResolution -skipPackageUpdates
+    "GCC_PREPROCESSOR_DEFINITIONS=\$(inherited) CIRCLE_PDF=1")
 
 xcodebuild "${common[@]}" -sdk iphoneos -destination 'generic/platform=iOS' \
-    ARCHS=arm64 OTHER_LDFLAGS=-Wl,-no_adhoc_codesign \
+    ARCHS=arm64 "OTHER_LDFLAGS=-Wl,-no_adhoc_codesign \"$out/aarch64-apple-ios.a\"" \
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= build > "$out/device-build.log" 2>&1 ||
     { tail -30 "$out/device-build.log" >&2; exit 1; }
 app=$out/dd/Build/Products/Release-iphoneos/Circulos.app
@@ -56,7 +72,7 @@ echo "Simulator: iPhone 17 · $runtime"
 udid=$(xcrun simctl create circulos-ip14 com.apple.CoreSimulator.SimDeviceType.iPhone-17 "$runtime")
 # Simulator-only "Sign to Run Locally" (ad hoc); no identity, team or profile.
 xcodebuild "${common[@]}" -destination "id=$udid" -parallel-testing-enabled NO -resultBundlePath "$out/Circulos.xcresult" \
-    CODE_SIGN_IDENTITY=- test > "$out/test.log" 2>&1 || {
+    "OTHER_LDFLAGS=\$(inherited) \"$out/$sim.a\"" CODE_SIGN_IDENTITY=- test > "$out/test.log" 2>&1 || {
         awk 'tolower($0) ~ /error:/ {print}' "$out/test.log" | tail -10 >&2
         tail -25 "$out/test.log" >&2
         exit 1
@@ -69,4 +85,6 @@ echo "XCUITest: $result ($passed passed)"
 xcrun xcresulttool export attachments --path "$out/Circulos.xcresult" --output-path "$out/shots"
 shopt -s nullglob
 shots=("$out/shots"/*.png)
-(( ${#shots[@]} >= 5 )) || { echo 'FAIL: faltan capturas' >&2; exit 1; }
+(( ${#shots[@]} >= 6 )) || { echo 'FAIL: faltan capturas' >&2; exit 1; }
+LC_ALL=C grep -ahEo 'PDF PASS A4=[0-9.]+x[0-9.]+ mm H=[0-9.]+ mm V=[0-9.]+ mm' "$out/shots/"* |
+    tee "$out/pdf.txt"

@@ -1,20 +1,42 @@
 # Only for an approved, separate PUBLIC repository containing the synthetic pilot.
 name: Circulos
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Reviewed public commit SHA
+        required: true
+        type: string
 permissions:
   contents: read
+env:
+  DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
 jobs:
+  metal:
+    if: github.event.repository.visibility == 'public' && github.ref == 'refs/heads/main' && inputs.revision == github.sha
+    runs-on: macos-26-intel
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Compile disc mask for iOS 15.4
+        run: |
+          if ! xcrun --sdk iphoneos metal --version; then
+            xcodebuild -downloadComponent metalToolchain
+          fi
+          bash metal.sh "$RUNNER_TEMP/metal"
   pilot:
-    if: github.event.repository.visibility == 'public' && github.ref == 'refs/heads/main'
+    if: github.event.repository.visibility == 'public' && github.ref == 'refs/heads/main' && inputs.revision == github.sha
     runs-on: macos-26-intel
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - name: Xcode 26.4.1 · ARM64 and iOS Simulator
-        env:
-          DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
+      - name: Install Rust iOS targets on the ephemeral Intel runner
+        run: rustup target add aarch64-apple-ios x86_64-apple-ios
+      - name: Xcode 26.4.1 · Rust, ARM64 and iOS Simulator
         run: |
           # No artifact uploads, caches or signing secrets. Keep only the run log.
           echo "Source: $GITHUB_SHA; runner: $ImageVersion"
@@ -23,7 +45,7 @@ jobs:
           {
             echo '### Círculos · iOS Simulator'
             echo '```'
-            cat device-archs.txt device-build.txt
+            cat device-archs.txt device-build.txt pdf.txt
             shasum -a 256 Circulos-iphoneos-unsigned.app/Circulos
             plutil -extract result raw summary.json
             plutil -extract passedTests raw summary.json
