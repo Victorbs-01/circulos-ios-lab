@@ -33,14 +33,14 @@ jobs:
           bash metal.sh "$RUNNER_TEMP/metal"
   pilot:
     if: github.event.repository.visibility == 'public' && github.ref == 'refs/heads/main' && inputs.revision == github.sha && inputs.component != 'metal'
-    runs-on: macos-26-intel
+    runs-on: macos-26
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - name: Install Rust iOS targets on the ephemeral Intel runner
-        run: rustup target add aarch64-apple-ios x86_64-apple-ios
+      - name: Install Rust iOS targets on the ephemeral Apple Silicon runner
+        run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim
       - name: Xcode 26.4.1 · Rust, ARM64 and iOS Simulator
         run: |
           # No artifact uploads, caches or signing secrets. Keep only the run log.
