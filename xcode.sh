@@ -32,13 +32,6 @@ trap cleanup EXIT
 cp -R "$here/Circulos.xcodeproj" "$here/Circulos.m" "$here/Info.plist" "$here/CirculosUITests.m" \
     "$here/CirclePDF.h" "$here/PhotoLab.h" "$here/SheetPDF.h" "$here/LabPicker.h" "$here/LabFiles.h" "$out/src/"
 
-runtime=$(xcrun simctl list runtimes | awk '/^iOS 26\.4(\.[0-9]+)? .*com\.apple\.CoreSimulator/ && !/unavailable/ {print $NF}')
-[[ $runtime ]] || { echo 'FAIL: runtime de simulador iOS 26.4 no instalado' >&2; exit 2; }
-echo "Simulator: iPhone 17 · $runtime"
-udid=$(xcrun simctl create circulos-ip14 com.apple.CoreSimulator.SimDeviceType.iPhone-17 "$runtime")
-# Overlap cold boot with compilation, but still wait for bootstatus before importing.
-xcrun simctl boot "$udid"
-
 export IPHONEOS_DEPLOYMENT_TARGET=15.4
 sim_arch=$(uname -m)
 sim=x86_64-apple-ios
@@ -91,6 +84,10 @@ for image in "${images[@]}"; do
     hash=$(openssl dgst -sha256 -binary "$image" | base64)
     plutil -insert "${name%.*}" -string "$hash" "$plist"
 done
+runtime=$(xcrun simctl list runtimes | awk '/^iOS 26\.4(\.[0-9]+)? .*com\.apple\.CoreSimulator/ && !/unavailable/ {print $NF}')
+[[ $runtime ]] || { echo 'FAIL: runtime de simulador iOS 26.4 no instalado' >&2; exit 2; }
+echo "Simulator: iPhone 17 · $runtime"
+udid=$(xcrun simctl create circulos-ip14 com.apple.CoreSimulator.SimDeviceType.iPhone-17 "$runtime")
 xcrun simctl bootstatus "$udid" -b > "$out/boot.log"
 xcrun simctl addmedia "$udid" "${images[@]}"
 shasum -a 256 "${images[@]}"
