@@ -22,19 +22,18 @@ static char sheetColor(const uint8_t *p) {
     return '?';
 }
 
-static NSString *sheetPDF(UIImage *a, UIImage *b) {
+static const unsigned kSheetCount = 9;
+
+// Writes the 9-circle A4 sheet (ABABABABA) to `url`. Returns nil on success, otherwise a "SHEET FAIL"
+// report with `url` already removed.
+static NSString *sheetPDFWrite(UIImage *a, UIImage *b, NSURL *url) {
     if (!a || !b)
         return @"SHEET FAIL missing image";
-    const unsigned count = 9;
+    const unsigned count = kSheetCount;
     if (sheet_pages(count) != 2)
         return @"SHEET FAIL pagination";
     const double ptPerMM = 72.0 / 25.4;
     CGRect pageRect = CGRectMake(0, 0, 210 * ptPerMM, 297 * ptPerMM);
-    NSURL *url = [NSURL
-        fileURLWithPath:[NSTemporaryDirectory()
-                            stringByAppendingPathComponent:[NSString
-                                                               stringWithFormat:@"sheet-%@.pdf",
-                                                                                NSUUID.UUID.UUIDString]]];
     UIGraphicsPDFRenderer *r = [[UIGraphicsPDFRenderer alloc] initWithBounds:pageRect];
     NSError *err = nil;
     BOOL ok = [r writePDFToURL:url
@@ -61,7 +60,13 @@ static NSString *sheetPDF(UIImage *a, UIImage *b) {
         [NSFileManager.defaultManager removeItemAtURL:url error:NULL];
         return [NSString stringWithFormat:@"SHEET FAIL generate %@", err.localizedDescription];
     }
+    return nil;
+}
 
+// Rasterises the PDF at `url` and measures it; reads only `url` and never removes it.
+static NSString *sheetPDFMeasure(NSURL *url) {
+    const unsigned count = kSheetCount;
+    const double ptPerMM = 72.0 / 25.4;
     NSMutableString *seq = [NSMutableString string];
     NSString *fail = nil;
     double dmin = 1e9, dmax = 0;
@@ -164,12 +169,25 @@ static NSString *sheetPDF(UIImage *a, UIImage *b) {
     CGColorSpaceRelease(cs);
     if (doc)
         CGPDFDocumentRelease(doc);
-    if (![NSFileManager.defaultManager removeItemAtURL:url error:NULL])
-        return @"SHEET FAIL cleanup";
     if (!fail && seq.length != count)
         fail = [NSString stringWithFormat:@"count=%lu", (unsigned long)seq.length];
     if (fail)
         return [NSString stringWithFormat:@"SHEET FAIL %@ seq=%@", fail, seq.length ? seq : @"-"];
     return [NSString stringWithFormat:@"SHEET PASS pages=%zu count=%lu min=%.2fmm max=%.2fmm seq=%@", pages,
                                       (unsigned long)seq.length, dmin, dmax, seq];
+}
+
+static NSString *sheetPDF(UIImage *a, UIImage *b) {
+    NSURL *url = [NSURL
+        fileURLWithPath:[NSTemporaryDirectory()
+                            stringByAppendingPathComponent:[NSString
+                                                               stringWithFormat:@"sheet-%@.pdf",
+                                                                                NSUUID.UUID.UUIDString]]];
+    NSString *fail = sheetPDFWrite(a, b, url);
+    if (fail)
+        return fail;
+    NSString *result = sheetPDFMeasure(url);
+    if (![NSFileManager.defaultManager removeItemAtURL:url error:NULL])
+        return @"SHEET FAIL cleanup";
+    return result;
 }

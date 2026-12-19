@@ -7,6 +7,8 @@
 #if TARGET_OS_SIMULATOR
 #import "PhotoLab.h"
 #import "SheetPDF.h"
+#import "LabPicker.h"
+#import "LabFiles.h"
 #endif
 #endif
 
@@ -30,6 +32,10 @@ enum { INK = 0x1C1830, MUTED = 0x8A84A0, PURPLE = 0x6D42DD, PURPLE_HALO = 0xE6DE
     UIImage *original, *second;
     UIImageView *preview;
     UIButton *zoom, *pan, *sheet;
+    LabPicker *picker;
+    LabFiles *files;
+    UIButton *rotate, *reopen;
+    CGFloat magnification, offset;
 #endif
 }
 
@@ -40,6 +46,31 @@ enum { INK = 0x1C1830, MUTED = 0x8A84A0, PURPLE = 0x6D42DD, PURPLE_HALO = 0xE6DE
 }
 
 #if defined(CIRCLE_PDF) && TARGET_OS_SIMULATOR
+// Keep the square crop symmetric around whole source pixels, including during the gesture.
+- (void)updateCrop {
+    CGFloat half = round(original.size.height / (2 * magnification));
+    CGRect rect = CGRectMake(original.size.width / 2 + round(offset) - half,
+                             original.size.height / 2 - half, 2 * half, 2 * half);
+    CGImageRef cg = CGImageCreateWithImageInRect(original.CGImage, rect);
+    preview.image = [UIImage imageWithCGImage:cg scale:1 orientation:preview.image.imageOrientation];
+    CGImageRelease(cg);
+    preview.accessibilityValue = [NSString stringWithFormat:@"%.0f px / %+.0f", 2 * half, offset];
+}
+
+- (void)pinchCrop:(UIPinchGestureRecognizer *)gesture {
+    magnification = MAX(1, MIN(2, magnification * gesture.scale));
+    gesture.scale = 1;
+    [self updateCrop];
+}
+
+- (void)moveCrop:(UIPanGestureRecognizer *)gesture {
+    CGFloat dx = [gesture translationInView:preview].x;
+    CGFloat sourcePerPoint = original.size.height / (magnification * preview.bounds.size.width);
+    offset = MAX(-200, MIN(200, offset - dx * sourcePerPoint));
+    [gesture setTranslation:CGPointZero inView:preview];
+    [self updateCrop];
+}
+
 - (void)showPhotos:(UIImage *)a second:(UIImage *)b {
     original = a;
     second = labCrop(b, 1, 0);
@@ -62,10 +93,27 @@ enum { INK = 0x1C1830, MUTED = 0x8A84A0, PURPLE = 0x6D42DD, PURPLE_HALO = 0xE6DE
     preview.isAccessibilityElement = YES;
     preview.accessibilityIdentifier = @"crop";
     preview.accessibilityLabel = @"Recorte centrado";
-    preview.image = labCrop(a, 1, 0);
+    if (!picker) preview.image = labCrop(a, 1, 0);
     [root addSubview:preview];
     y += d + 24;
     CGFloat half = (w - 60) / 2;
+    if (picker) {
+        files = [LabFiles new];
+        magnification = 1;
+        offset = 0;
+        preview.userInteractionEnabled = YES;
+        [preview addGestureRecognizer:[[UIPinchGestureRecognizer alloc] initWithTarget:self action:@selector(pinchCrop:)]];
+        UIPanGestureRecognizer *drag = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(moveCrop:)];
+        drag.maximumNumberOfTouches = 1;
+        [preview addGestureRecognizer:drag];
+        [self updateCrop];
+        rotate = [self button:@"Girar 90°" id:@"rotate" frame:CGRectMake(24, y, half, 50) fill:TEAL_HALO ink:INK];
+        reopen = [self button:@"Abrir PDF" id:@"open" frame:CGRectMake(36 + half, y, half, 50) fill:PURPLE_HALO ink:INK];
+        sheet = [self button:@"Guardar PDF" id:@"save" frame:CGRectMake(24, y + 62, w - 48, 54) fill:INK ink:0xFFFFFF];
+        reopen.enabled = NO;
+        reopen.alpha = 0.45;
+        return;
+    }
     zoom = [self button:@"Zoom 2×" id:@"zoom" frame:CGRectMake(24, y, half, 50) fill:TEAL_HALO ink:INK];
     pan = [self button:@"Mover +200 px" id:@"pan" frame:CGRectMake(36 + half, y, half, 50) fill:PURPLE_HALO ink:INK];
     sheet = [self button:@"Exportar PDF" id:@"sheet" frame:CGRectMake(24, y + 62, w - 48, 54) fill:INK ink:0xFFFFFF];
@@ -77,6 +125,43 @@ enum { INK = 0x1C1830, MUTED = 0x8A84A0, PURPLE = 0x6D42DD, PURPLE_HALO = 0xE6DE
 - (void)act:(UIButton *)sender {
 #ifdef CIRCLE_PDF
 #if TARGET_OS_SIMULATOR
+    UIViewController *host = self.window.rootViewController;
+    if ([sender.accessibilityIdentifier isEqualToString:@"pick"]) {
+        picker = [LabPicker new];
+        [picker presentFrom:host done:^(UIImage *a, UIImage *b, NSString *error) {
+            sender.accessibilityValue = error;
+            if (error) {
+                self->picker = nil;
+                [sender setTitle:@"Error" forState:UIControlStateNormal];
+            } else [self showPhotos:a second:b];
+        }];
+        return;
+    }
+    if (sender == rotate) {
+        BOOL turn = preview.image.imageOrientation == UIImageOrientationUp;
+        preview.image = [UIImage imageWithCGImage:preview.image.CGImage scale:1
+                                      orientation:turn ? UIImageOrientationRight : UIImageOrientationUp];
+        [rotate setTitle:turn ? @"Deshacer" : @"Girar 90°" forState:UIControlStateNormal];
+        return;
+    }
+    if (files && sender == sheet) {
+        [files exportFrom:host first:preview.image second:second done:^(NSString *result) {
+            sender.accessibilityValue = result;
+            BOOL ok = [result hasPrefix:@"EXPORT PASS"];
+            [sender setTitle:ok ? @"PDF guardado" : @"Error al guardar" forState:UIControlStateNormal];
+            self->reopen.enabled = ok;
+            self->reopen.alpha = ok ? 1 : 0.45;
+        }];
+        return;
+    }
+    if (sender == reopen) {
+        [files openFrom:host done:^(NSString *result) {
+            sender.accessibilityValue = result;
+            [sender setTitle:[result hasPrefix:@"FILES PASS "] ? @"PDF verificado" : @"Error al abrir"
+                    forState:UIControlStateNormal];
+        }];
+        return;
+    }
     if ([sender.accessibilityIdentifier isEqualToString:@"photos"]) {
         sender.enabled = NO;
         loadLabPhotos(^(UIImage *a, UIImage *b, NSString *error) {
@@ -94,6 +179,9 @@ enum { INK = 0x1C1830, MUTED = 0x8A84A0, PURPLE = 0x6D42DD, PURPLE_HALO = 0xE6DE
         original = second = nil;
         preview = nil;
         zoom = pan = sheet = nil;
+        picker = nil;
+        files = nil;
+        rotate = reopen = nil;
         return;
     }
     if (sender == zoom || sender == pan) {
@@ -177,7 +265,9 @@ enum { INK = 0x1C1830, MUTED = 0x8A84A0, PURPLE = 0x6D42DD, PURPLE_HALO = 0xE6DE
     [self label:@"PROTOTIPO DE LABORATORIO" frame:CGRectMake(20, y, cw, 16) font:[UIFont boldSystemFontOfSize:12] color:PURPLE];
     [self label:@"Círculos" frame:CGRectMake(20, y + 22, cw, 40) font:[UIFont boldSystemFontOfSize:34] color:INK];
 #if defined(CIRCLE_PDF) && TARGET_OS_SIMULATOR
-    [self button:@"Fotos" id:@"photos" frame:CGRectMake(w - 122, y + 18, 102, 44) fill:TEAL_HALO ink:INK];
+    BOOL nativePicker = [NSBundle.mainBundle objectForInfoDictionaryKey:@"LabJ"] != nil;
+    [self button:nativePicker ? @"Elegir" : @"Fotos" id:nativePicker ? @"pick" : @"photos"
+           frame:CGRectMake(w - 122, y + 18, 102, 44) fill:TEAL_HALO ink:INK];
 #endif
     [self label:@"Una insignia, tres acciones." frame:CGRectMake(20, y + 64, cw, 20) font:[UIFont systemFontOfSize:15] color:MUTED];
     y += 104;

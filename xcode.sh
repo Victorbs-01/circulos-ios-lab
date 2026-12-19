@@ -3,7 +3,7 @@
 # 1) Rust + UIKit for iphoneos arm64 WITHOUT signing; 2) standalone UIKit control without Rust;
 # 3) XCUITest on a throwaway iOS 26.4 simulator -> Circulos.xcresult + PNG per state. No network,
 # account, team or device. Everything lands in SALIDA_NUEVA; the simulator is always deleted.
-# Usage: xcode.sh SALIDA_NUEVA
+# Usage: [CIRCULOS_MODE=picker] bash xcode.sh SALIDA_NUEVA
 set -euo pipefail
 umask 077
 [[ $# == 1 && $1 ]] || { echo 'Uso: bash xcode.sh SALIDA_NUEVA' >&2; exit 2; }
@@ -30,7 +30,7 @@ cleanup() {
 }
 trap cleanup EXIT
 cp -R "$here/Circulos.xcodeproj" "$here/Circulos.m" "$here/Info.plist" "$here/CirculosUITests.m" \
-    "$here/CirclePDF.h" "$here/PhotoLab.h" "$here/SheetPDF.h" "$out/src/"
+    "$here/CirclePDF.h" "$here/PhotoLab.h" "$here/SheetPDF.h" "$here/LabPicker.h" "$here/LabFiles.h" "$out/src/"
 
 export IPHONEOS_DEPLOYMENT_TARGET=15.4
 sim_arch=$(uname -m)
@@ -71,21 +71,30 @@ runtime=$(xcrun simctl list runtimes | awk '/^iOS 26\.4(\.[0-9]+)? .*com\.apple\
 [[ $runtime ]] || { echo 'FAIL: runtime de simulador iOS 26.4 no instalado' >&2; exit 2; }
 echo "Simulator: iPhone 17 · $runtime"
 udid=$(xcrun simctl create circulos-ip14 com.apple.CoreSimulator.SimDeviceType.iPhone-17 "$runtime")
-# Wait for system services before starting UI automation on a fresh device.
-xcrun simctl bootstatus "$udid" -b > "$out/boot.log"
-# Only the simulator gets the photo fixtures and permission. The app receives digests, not files.
+# The picker variant has no Photos usage key or library-wide grant.
 python3 "$here/photos.py" "$out"
 plist=$out/src/Info.plist
-plutil -insert NSPhotoLibraryUsageDescription -string 'Leer las dos fotos de prueba del simulador.' "$plist"
-for name in LabA LabB; do
-    hash=$(openssl dgst -sha256 -binary "$out/$name.png" | base64)
-    plutil -insert "$name" -string "$hash" "$plist"
+if [[ ${CIRCULOS_MODE:-pilot} == picker ]]; then
+    method=testPicker
+    xcrun swift "$here/Formats.swift" "$out" | tee "$out/formats.txt"
+    images=("$out/LabJ.jpg" "$out/LabH.heic")
+else
+    method=testActions
+    plutil -insert NSPhotoLibraryUsageDescription -string 'Leer las dos fotos de prueba del simulador.' "$plist"
+    images=("$out/LabA.png" "$out/LabB.png")
+fi
+for image in "${images[@]}"; do
+    name=${image##*/}
+    hash=$(openssl dgst -sha256 -binary "$image" | base64)
+    plutil -insert "${name%.*}" -string "$hash" "$plist"
 done
-xcrun simctl addmedia "$udid" "$out/LabA.png" "$out/LabB.png"
-shasum -a 256 "$out/LabA.png" "$out/LabB.png"
+xcrun simctl bootstatus "$udid" -b > "$out/boot.log"
+xcrun simctl addmedia "$udid" "${images[@]}"
+shasum -a 256 "${images[@]}"
 # Simulator-only "Sign to Run Locally" (ad hoc); no identity, team or profile.
 echo "XCUITest: starting ($sim_arch)"
 xcodebuild "${common[@]}" -destination "id=$udid" -parallel-testing-enabled NO -resultBundlePath "$out/Circulos.xcresult" \
+    -only-testing:"CirculosUITests/CirculosUITests/$method" \
     ARCHS="$sim_arch" "OTHER_LDFLAGS=\$(inherited) \"$out/$sim.a\"" CODE_SIGN_IDENTITY=- test 2>&1 |
     tee "$out/test.log" | awk '/Test Case|Testing started|error:|TEST (SUCCEEDED|FAILED)|^ +t = / {print; fflush()}' || {
         tail -25 "$out/test.log" >&2
@@ -99,8 +108,14 @@ echo "XCUITest: $result ($passed passed)"
 xcrun xcresulttool export attachments --path "$out/Circulos.xcresult" --output-path "$out/shots"
 shopt -s nullglob
 shots=("$out/shots"/*.png)
-(( ${#shots[@]} >= 10 )) || { echo 'FAIL: faltan capturas' >&2; exit 1; }
-LC_ALL=C grep -ahEo 'PDF PASS A4=[0-9.]+x[0-9.]+ mm H=[0-9.]+ mm V=[0-9.]+ mm' "$out/shots/"* |
-    tee "$out/pdf.txt"
-LC_ALL=C grep -ahEo 'SHEET PASS pages=2 count=9 min=[0-9.]+mm max=[0-9.]+mm seq=ABABABABA' "$out/shots/"* |
-    tee "$out/sheet.txt"
+if [[ $method == testPicker ]]; then
+    (( ${#shots[@]} >= 8 )) || { echo 'FAIL: faltan capturas de los selectores' >&2; exit 1; }
+    LC_ALL=C grep -ahEo 'FILES PASS SHEET PASS pages=2 count=9 min=[0-9.]+mm max=[0-9.]+mm seq=ABABABABA' "$out/shots/"* |
+        tee "$out/files.txt"
+else
+    (( ${#shots[@]} >= 10 )) || { echo 'FAIL: faltan capturas' >&2; exit 1; }
+    LC_ALL=C grep -ahEo 'PDF PASS A4=[0-9.]+x[0-9.]+ mm H=[0-9.]+ mm V=[0-9.]+ mm' "$out/shots/"* |
+        tee "$out/pdf.txt"
+    LC_ALL=C grep -ahEo 'SHEET PASS pages=2 count=9 min=[0-9.]+mm max=[0-9.]+mm seq=ABABABABA' "$out/shots/"* |
+        tee "$out/sheet.txt"
+fi

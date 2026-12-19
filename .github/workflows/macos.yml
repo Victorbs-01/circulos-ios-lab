@@ -10,7 +10,7 @@ on:
       component:
         description: Checks to run
         type: choice
-        options: [both, metal, pilot]
+        options: [both, metal, pilot, picker]
         default: both
 permissions:
   contents: read
@@ -18,7 +18,7 @@ env:
   DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
 jobs:
   metal:
-    if: github.event.repository.visibility == 'public' && github.ref == 'refs/heads/main' && inputs.revision == github.sha && inputs.component != 'pilot'
+    if: github.event.repository.visibility == 'public' && github.ref == 'refs/heads/main' && inputs.revision == github.sha && (inputs.component == 'both' || inputs.component == 'metal')
     runs-on: macos-26-intel
     timeout-minutes: 10
     steps:
@@ -42,6 +42,8 @@ jobs:
       - name: Install Rust iOS targets on the ephemeral Apple Silicon runner
         run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim
       - name: Xcode 26.4.1 · Rust, ARM64 and iOS Simulator
+        env:
+          CIRCULOS_MODE: ${{ inputs.component == 'picker' && 'picker' || 'pilot' }}
         run: |
           # No artifact uploads, caches or signing secrets. Keep only the run log.
           echo "Source: $GITHUB_SHA; runner: $ImageVersion"
@@ -50,7 +52,12 @@ jobs:
           {
             echo '### Círculos · iOS Simulator'
             echo '```'
-            cat device-archs.txt device-build.txt pdf.txt sheet.txt
+            cat device-archs.txt device-build.txt
+            if [[ $CIRCULOS_MODE == picker ]]; then
+              cat formats.txt files.txt
+            else
+              cat pdf.txt sheet.txt
+            fi
             shasum -a 256 Circulos-iphoneos-unsigned.app/Circulos
             plutil -extract result raw summary.json
             plutil -extract passedTests raw summary.json

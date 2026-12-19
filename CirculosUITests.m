@@ -29,6 +29,126 @@
     [self addAttachment:attachment];
 }
 
+#if defined(CIRCLE_PDF) && TARGET_OS_SIMULATOR
+// PHPicker doesn't expose filenames. Locate the two colored thumbnails on screen,
+// independent of asset order, and let the app check the selected bytes.
+- (BOOL)thumbnails:(CGPoint *)points {
+    CGImageRef screen = CGImageRetain(XCUIScreen.mainScreen.screenshot.image.CGImage);
+    const size_t w = 180, h = w * CGImageGetHeight(screen) / CGImageGetWidth(screen);
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx = CGBitmapContextCreate(NULL, w, h, 8, w * 4, space, kCGImageAlphaNoneSkipLast);
+    CGColorSpaceRelease(space);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), screen);
+    CGImageRelease(screen);
+    const unsigned char *pixels = CGBitmapContextGetData(ctx);
+    const int rgb[][3] = {{20, 180, 80}, {240, 140, 20}};
+    BOOL found = YES;
+    for (int i = 0; i < 2; i++) {
+        // Longest same-color span on a scanline; ignore isolated pixels in stock photos.
+        size_t best = 0;
+        for (size_t y = 0; y < h; y++) {
+            size_t run = 0;
+            for (size_t x = 0; x < w; x++) {
+                const unsigned char *p = pixels + 4 * (w * y + x);
+                if (abs(p[0] - rgb[i][0]) > 24 || abs(p[1] - rgb[i][1]) > 24 || abs(p[2] - rgb[i][2]) > 24) {
+                    run = 0;
+                    continue;
+                }
+                if (++run > best) {
+                    best = run;
+                    points[i] = CGPointMake((x + 1 - run / 2.0) / w, (y + 10.0) / h);
+                }
+            }
+        }
+        if (best < (i ? 25 : 9)) found = NO;
+    }
+    CGContextRelease(ctx);
+    return found;
+}
+
+- (NSString *)controls:(XCUIApplication *)app {
+    return [[app.debugDescription componentsSeparatedByString:@"\n"] componentsJoinedByString:@" "];
+}
+
+- (void)testPicker {
+    self.continueAfterFailure = NO;
+    XCUIApplication *app = [XCUIApplication new];
+    [app launch];
+    XCUIElement *pick = app.buttons[@"pick"];
+    XCTAssertTrue([pick waitForExistenceWithTimeout:15]);
+    [pick tap];
+    __block struct { CGPoint positions[2]; } grid;
+    NSPredicate *visible = [NSPredicate predicateWithBlock:^BOOL(id object, NSDictionary *bindings) {
+        return [self thumbnails:grid.positions];
+    }];
+    [self expectationForPredicate:visible evaluatedWithObject:app handler:nil];
+    [self waitForExpectationsWithTimeout:20 handler:nil];
+    [self shot:@"picker"];
+    for (int i = 0; i < 2; i++)
+        [[app coordinateWithNormalizedOffset:CGVectorMake(grid.positions[i].x, grid.positions[i].y)] tap];
+    XCUIElement *add = [app.buttons matchingPredicate:[NSPredicate predicateWithFormat:
+        @"label BEGINSWITH 'Add' OR label == 'Done' OR label == 'Select'"]].firstMatch;
+    XCTAssertTrue([add waitForExistenceWithTimeout:5], @"Picker controls: %@", [self controls:app]);
+    [add tap];
+    XCUIElement *crop = app.images[@"crop"];
+    XCTAssertTrue([crop waitForExistenceWithTimeout:15], @"%@ %@", pick.value, [self controls:app]);
+    const unsigned red = 0xDC2828, green = 0x14B450, blue = 0x2846DC;
+    const unsigned checks[][3] = {{red, green, blue}, {red, green, blue}, {green, green, green}, {green, blue, blue}};
+    for (int i = 0; i < 4; i++) {
+        if (i == 1) [app.buttons[@"rotate"] tap];
+        if (i == 2) {
+            [app.buttons[@"rotate"] tap];
+            [crop pinchWithScale:2.6 velocity:1.5];
+        }
+        if (i == 3) {
+            XCUICoordinate *start = [crop coordinateWithNormalizedOffset:CGVectorMake(0.86, 0.5)];
+            [start pressForDuration:0.15 thenDragToCoordinate:[crop coordinateWithNormalizedOffset:CGVectorMake(0.14, 0.5)]];
+        }
+        UIImage *image = crop.screenshot.image;
+        for (int j = 0; j < 3; j++) {
+            CGFloat pos = 0.25 * (j + 1);
+            [self checkImage:image x:i == 1 ? 0.5 : pos y:i == 1 ? pos : 0.5 rgb:checks[i][j]];
+        }
+        [self shot:@[@"upright", @"rotated", @"pinch", @"drag"][i]];
+    }
+    XCTAssertEqualObjects(crop.value, @"400 px / +200");
+    XCUIElement *save = app.buttons[@"save"], *open = app.buttons[@"open"];
+    [save tap];
+    XCUIElement *local = [[app descendantsMatchingType:XCUIElementTypeAny] matchingPredicate:
+        [NSPredicate predicateWithFormat:@"label == 'On My iPhone' OR identifier == 'On My iPhone'"]].firstMatch;
+    XCTAssertTrue([local waitForExistenceWithTimeout:15], @"Save location: %@", [self controls:app]);
+    if (local.elementType == XCUIElementTypeCell) [local tap];
+    XCUIElement *confirm = app.buttons[@"Save"];
+    XCTAssertTrue([confirm waitForExistenceWithTimeout:8], @"Save controls: %@", [self controls:app]);
+    [self shot:@"destination"];
+    [confirm tap];
+    XCTAssertTrue([open waitForExistenceWithTimeout:10]);
+    XCTAssertTrue(open.enabled, @"%@ %@", save.value, [self controls:app]);
+    XCTAssertTrue([save.value hasPrefix:@"EXPORT PASS file=CirculosLab.pdf "], @"%@", save.value);
+    [open tap];
+    XCUIElement *doc = [[app descendantsMatchingType:XCUIElementTypeAny] matchingPredicate:
+        [NSPredicate predicateWithFormat:@"label BEGINSWITH 'CirculosLab'"]].firstMatch;
+    if (![doc waitForExistenceWithTimeout:4]) {
+        XCUIElement *browse = app.buttons[@"Browse"];
+        if (browse.exists) [browse tap];
+        if (![doc waitForExistenceWithTimeout:2] && local.exists) [local tap];
+    }
+    XCTAssertTrue([doc waitForExistenceWithTimeout:10], @"Open controls: %@", [self controls:app]);
+    [self shot:@"document"];
+    [doc tap];
+    XCUIElement *accept = app.buttons[@"Open"];
+    if ([accept waitForExistenceWithTimeout:2]) [accept tap];
+    XCTAssertTrue([open waitForExistenceWithTimeout:10]);
+    NSString *result = open.value;
+    XCTAssertTrue([result hasPrefix:@"FILES PASS SHEET PASS pages=2 count=9 "], @"%@ %@", result, [self controls:app]);
+    XCTAssertTrue([result containsString:@"seq=ABABABABA"], @"%@", result);
+    XCTAttachment *report = [XCTAttachment attachmentWithString:result];
+    report.lifetime = XCTAttachmentLifetimeKeepAlways;
+    [self addAttachment:report];
+    [self shot:@"verified"];
+}
+#endif
+
 - (void)testActions {
     self.continueAfterFailure = NO;
     XCUIApplication *app = [XCUIApplication new];
