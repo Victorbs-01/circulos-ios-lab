@@ -92,12 +92,16 @@
     XCTAssertTrue([confirm waitForExistenceWithTimeout:8], @"Save controls: %@", [self controls:app]);
     [self shot:@"destination"];
     [confirm tap];
-    XCTAssertTrue([open waitForExistenceWithTimeout:10]);
-    XCTAssertTrue(open.enabled, @"%@ %@", save.value, [self controls:app]);
-    XCTAssertTrue([save.value hasPrefix:@"EXPORT PASS file=CirculosLab.pdf "], @"%@", save.value);
+    // The editor already exists behind Files. Wait for each delegate's result, not its view.
+    XCUIElement *saved = [app.buttons matchingPredicate:[NSPredicate predicateWithFormat:
+        @"identifier == 'save' AND value BEGINSWITH 'EXPORT '"]].firstMatch;
+    XCTAssertTrue([saved waitForExistenceWithTimeout:15], @"Save result: %@", [self controls:app]);
+    NSString *exported = saved.value;
+    XCTAssertTrue([exported hasPrefix:@"EXPORT PASS file=CirculosLab.pdf sha256="], @"%@", exported);
+    XCTAssertTrue(open.enabled && open.hittable, @"%@", [self controls:app]);
     [open tap];
     XCUIElement *doc = [[app descendantsMatchingType:XCUIElementTypeAny] matchingPredicate:
-        [NSPredicate predicateWithFormat:@"label BEGINSWITH 'CirculosLab'"]].firstMatch;
+        [NSPredicate predicateWithFormat:@"label CONTAINS 'CirculosLab' OR identifier CONTAINS 'CirculosLab'"]].firstMatch;
     if (![doc waitForExistenceWithTimeout:4]) {
         XCUIElement *browse = app.buttons[@"Browse"];
         if (browse.exists) [browse tap];
@@ -108,11 +112,13 @@
     [doc tap];
     XCUIElement *accept = app.buttons[@"Open"];
     if ([accept waitForExistenceWithTimeout:2]) [accept tap];
-    XCTAssertTrue([open waitForExistenceWithTimeout:10]);
-    NSString *result = open.value;
+    XCUIElement *verified = [app.buttons matchingPredicate:[NSPredicate predicateWithFormat:
+        @"identifier == 'open' AND value BEGINSWITH 'FILES '"]].firstMatch;
+    XCTAssertTrue([verified waitForExistenceWithTimeout:15], @"Read result: %@", [self controls:app]);
+    NSString *result = verified.value;
     XCTAssertTrue([result hasPrefix:@"FILES PASS SHEET PASS pages=2 count=9 "], @"%@ %@", result, [self controls:app]);
     XCTAssertTrue([result containsString:@"seq=ABABABABA"], @"%@", result);
-    XCTAttachment *report = [XCTAttachment attachmentWithString:result];
+    XCTAttachment *report = [XCTAttachment attachmentWithString:[NSString stringWithFormat:@"%@\n%@", exported, result]];
     report.lifetime = XCTAttachmentLifetimeKeepAlways;
     [self addAttachment:report];
     [self shot:@"verified"];

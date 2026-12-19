@@ -110,8 +110,10 @@ shopt -s nullglob
 shots=("$out/shots"/*.png)
 if [[ $method == testPicker ]]; then
     (( ${#shots[@]} >= 8 )) || { echo 'FAIL: faltan capturas de los selectores' >&2; exit 1; }
-    LC_ALL=C grep -ahEo 'FILES PASS SHEET PASS pages=2 count=9 min=[0-9.]+mm max=[0-9.]+mm seq=ABABABABA' "$out/shots/"* |
+    LC_ALL=C grep -ahEo 'EXPORT PASS file=CirculosLab\.pdf sha256=[a-zA-Z0-9+/]{43}=' "$out/shots/"* |
         tee "$out/files.txt"
+    LC_ALL=C grep -ahEo 'FILES PASS SHEET PASS pages=2 count=9 min=[0-9.]+mm max=[0-9.]+mm seq=ABABABABA' "$out/shots/"* |
+        tee -a "$out/files.txt"
 else
     (( ${#shots[@]} >= 10 )) || { echo 'FAIL: faltan capturas' >&2; exit 1; }
     LC_ALL=C grep -ahEo 'PDF PASS A4=[0-9.]+x[0-9.]+ mm H=[0-9.]+ mm V=[0-9.]+ mm' "$out/shots/"* |
