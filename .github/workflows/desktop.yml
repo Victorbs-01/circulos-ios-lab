@@ -1,0 +1,74 @@
+name: Desktop SwiftUI
+run-name: Desktop ${{ inputs.version }} · ${{ inputs.revision }}
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Reviewed public commit SHA
+        required: true
+        type: string
+      version:
+        description: Expected version on screen
+        required: true
+        type: choice
+        options: [A, B]
+permissions:
+  contents: read
+jobs:
+  desktop:
+    if: github.event.repository.visibility == 'public' && github.ref == 'refs/heads/main' && inputs.revision == github.sha && github.run_attempt == '1'
+    runs-on: macos-26
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: Desktop
+        shell: bash
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
+      EXPECTED: Versión ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Build macOS application
+        id: build
+        timeout-minutes: 7
+        run: |
+          echo "$GITHUB_SHA · $ImageVersion · $(uname -m) · macOS $(sw_vers -productVersion)"
+          xcodebuild -version
+          xcodebuild -quiet -project Counter.xcodeproj -scheme Counter -configuration Release \
+            -destination 'platform=macOS,arch=arm64' -derivedDataPath "$RUNNER_TEMP/dd" build
+          exe="$RUNNER_TEMP/dd/Build/Products/Release/Counter.app/Contents/MacOS/Counter"
+          file "$exe"
+          xcrun vtool -show-build "$exe" | tee platform.txt
+          grep -Eq 'platform MACOS$' platform.txt
+          shasum -a 256 "$exe"
+          echo "EXE=$exe" >> "$GITHUB_ENV"
+      - name: Launch native executable and inspect window
+        timeout-minutes: 1
+        run: |
+          "$EXE" --probe | tee launch.log
+          grep -F 'WINDOW ' launch.log | grep -F "visible=true" | grep -F "$EXPECTED count=0"
+      - name: XCUITest on this Mac
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 9
+        run: |
+          printf '%s' "$EXPECTED" > expected.txt
+          xcodebuild -project Counter.xcodeproj -scheme Counter -configuration Release \
+            -destination 'platform=macOS,arch=arm64' -derivedDataPath "$RUNNER_TEMP/dd" \
+            -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/Counter.xcresult" test
+          xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/Counter.xcresult" > summary.json
+          plutil -extract result raw summary.json | grep -x Passed
+          plutil -extract passedTests raw summary.json | grep -x 1
+      - name: Record app-only PNGs in logs without artifact storage
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          for png in initial.png clicked.png; do
+            if [[ -s "$png" ]]; then
+              shasum -a 256 "$png"
+              base64 -i "$png" | fold -w 1024 | sed "s/^/PNG $png /"
+              echo
+            else
+              echo "No capture: $png"
+            fi
+          done
