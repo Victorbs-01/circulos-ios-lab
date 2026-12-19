@@ -32,6 +32,13 @@ trap cleanup EXIT
 cp -R "$here/Circulos.xcodeproj" "$here/Circulos.m" "$here/Info.plist" "$here/CirculosUITests.m" \
     "$here/CirclePDF.h" "$here/PhotoLab.h" "$here/SheetPDF.h" "$here/LabPicker.h" "$here/LabFiles.h" "$out/src/"
 
+runtime=$(xcrun simctl list runtimes | awk '/^iOS 26\.4(\.[0-9]+)? .*com\.apple\.CoreSimulator/ && !/unavailable/ {print $NF}')
+[[ $runtime ]] || { echo 'FAIL: runtime de simulador iOS 26.4 no instalado' >&2; exit 2; }
+echo "Simulator: iPhone 17 · $runtime"
+udid=$(xcrun simctl create circulos-ip14 com.apple.CoreSimulator.SimDeviceType.iPhone-17 "$runtime")
+# Overlap cold boot with compilation, but still wait for bootstatus before importing.
+xcrun simctl boot "$udid"
+
 export IPHONEOS_DEPLOYMENT_TARGET=15.4
 sim_arch=$(uname -m)
 sim=x86_64-apple-ios
@@ -67,10 +74,6 @@ cp -R "$app" "$out/Circulos-iphoneos-unsigned.app"
 echo "PASS: iphoneos arm64, minimum 15.4, unsigned"
 bash "$here/build_device.sh" "$out/clang" | tee "$out/clang.log"
 
-runtime=$(xcrun simctl list runtimes | awk '/^iOS 26\.4(\.[0-9]+)? .*com\.apple\.CoreSimulator/ && !/unavailable/ {print $NF}')
-[[ $runtime ]] || { echo 'FAIL: runtime de simulador iOS 26.4 no instalado' >&2; exit 2; }
-echo "Simulator: iPhone 17 · $runtime"
-udid=$(xcrun simctl create circulos-ip14 com.apple.CoreSimulator.SimDeviceType.iPhone-17 "$runtime")
 # The picker variant has no Photos usage key or library-wide grant.
 python3 "$here/photos.py" "$out"
 plist=$out/src/Info.plist

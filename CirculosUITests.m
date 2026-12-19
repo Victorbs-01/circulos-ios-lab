@@ -46,10 +46,18 @@
     XCUIElementQuery *grid = [app.images matchingIdentifier:@"PXGGridLayout-Info"];
     XCUIElement *second = [grid elementBoundByIndex:1];
     XCTAssertTrue([second waitForExistenceWithTimeout:20], @"Picker: %@", [self controls:app]);
-    [[grid elementBoundByIndex:0] tap];
-    [second tap];
-    XCUIElement *done = app.navigationBars[@"Photos"].buttons[@"Done"];
-    XCTAssertTrue(done.enabled, @"Selection: %@", [self controls:app]);
+    // PHPicker exposes AX images but routes touches through its parent scroll view.
+    // Use current frames after the first-use privacy header has moved the grid.
+    XCUIElement *header = [app.images matchingIdentifier:@"PickerOnboardingHeaderViewIcon"].firstMatch;
+    XCTAssertTrue([header waitForExistenceWithTimeout:10]);
+    XCUICoordinate *origin = [app coordinateWithNormalizedOffset:CGVectorMake(0, 0)];
+    for (int i = 0; i < 2; i++) {
+        CGRect frame = [grid elementBoundByIndex:i].frame;
+        [[origin coordinateWithOffset:CGVectorMake(CGRectGetMidX(frame), CGRectGetMidY(frame))] tap];
+    }
+    XCUIElement *done = [app.navigationBars[@"Photos"].buttons matchingPredicate:
+        [NSPredicate predicateWithFormat:@"label == 'Done' OR label BEGINSWITH 'Add'"]].firstMatch;
+    XCTAssertTrue(done.exists && done.enabled, @"Selection: %@", [self controls:app]);
     [self shot:@"picker"];
     [done tap];
     XCUIElement *crop = app.images[@"crop"];
