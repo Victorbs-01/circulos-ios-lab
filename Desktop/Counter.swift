@@ -3,7 +3,7 @@ import AppKit
 
 @main
 struct CounterApp: App {
-    private let version = "Versión A"
+    private let version = "Versión B"
     @State private var count = 0
 
     var body: some Scene {
