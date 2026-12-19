@@ -30,42 +30,6 @@
 }
 
 #if defined(CIRCLE_PDF) && TARGET_OS_SIMULATOR
-// PHPicker doesn't expose filenames. Locate the two colored thumbnails on screen,
-// independent of asset order, and let the app check the selected bytes.
-- (BOOL)thumbnails:(CGPoint *)points {
-    CGImageRef screen = CGImageRetain(XCUIScreen.mainScreen.screenshot.image.CGImage);
-    const size_t w = 180, h = w * CGImageGetHeight(screen) / CGImageGetWidth(screen);
-    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    CGContextRef ctx = CGBitmapContextCreate(NULL, w, h, 8, w * 4, space, kCGImageAlphaNoneSkipLast);
-    CGColorSpaceRelease(space);
-    CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), screen);
-    CGImageRelease(screen);
-    const unsigned char *pixels = CGBitmapContextGetData(ctx);
-    const int rgb[][3] = {{20, 180, 80}, {240, 140, 20}};
-    BOOL found = YES;
-    for (int i = 0; i < 2; i++) {
-        // Longest same-color span on a scanline; ignore isolated pixels in stock photos.
-        size_t best = 0;
-        for (size_t y = 0; y < h; y++) {
-            size_t run = 0;
-            for (size_t x = 0; x < w; x++) {
-                const unsigned char *p = pixels + 4 * (w * y + x);
-                if (abs(p[0] - rgb[i][0]) > 24 || abs(p[1] - rgb[i][1]) > 24 || abs(p[2] - rgb[i][2]) > 24) {
-                    run = 0;
-                    continue;
-                }
-                if (++run > best) {
-                    best = run;
-                    points[i] = CGPointMake((x + 1 - run / 2.0) / w, (y + 10.0) / h);
-                }
-            }
-        }
-        if (best < (i ? 25 : 9)) found = NO;
-    }
-    CGContextRelease(ctx);
-    return found;
-}
-
 - (NSString *)controls:(XCUIApplication *)app {
     return [[app.debugDescription componentsSeparatedByString:@"\n"] componentsJoinedByString:@" "];
 }
@@ -77,19 +41,17 @@
     XCUIElement *pick = app.buttons[@"pick"];
     XCTAssertTrue([pick waitForExistenceWithTimeout:15]);
     [pick tap];
-    __block struct { CGPoint positions[2]; } grid;
-    NSPredicate *visible = [NSPredicate predicateWithBlock:^BOOL(id object, NSDictionary *bindings) {
-        return [self thumbnails:grid.positions];
-    }];
-    [self expectationForPredicate:visible evaluatedWithObject:app handler:nil];
-    [self waitForExpectationsWithTimeout:20 handler:nil];
+    // The two newest items on this new simulator are our imports. Their hashes
+    // are checked after selection, independent of their relative order.
+    XCUIElementQuery *grid = [app.images matchingIdentifier:@"PXGGridLayout-Info"];
+    XCUIElement *second = [grid elementBoundByIndex:1];
+    XCTAssertTrue([second waitForExistenceWithTimeout:20], @"Picker: %@", [self controls:app]);
+    [[grid elementBoundByIndex:0] tap];
+    [second tap];
+    XCUIElement *done = app.navigationBars[@"Photos"].buttons[@"Done"];
+    XCTAssertTrue(done.enabled, @"Selection: %@", [self controls:app]);
     [self shot:@"picker"];
-    for (int i = 0; i < 2; i++)
-        [[app coordinateWithNormalizedOffset:CGVectorMake(grid.positions[i].x, grid.positions[i].y)] tap];
-    XCUIElement *add = [app.buttons matchingPredicate:[NSPredicate predicateWithFormat:
-        @"label BEGINSWITH 'Add' OR label == 'Done' OR label == 'Select'"]].firstMatch;
-    XCTAssertTrue([add waitForExistenceWithTimeout:5], @"Picker controls: %@", [self controls:app]);
-    [add tap];
+    [done tap];
     XCUIElement *crop = app.images[@"crop"];
     XCTAssertTrue([crop waitForExistenceWithTimeout:15], @"%@ %@", pick.value, [self controls:app]);
     const unsigned red = 0xDC2828, green = 0x14B450, blue = 0x2846DC;
